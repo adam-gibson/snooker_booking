@@ -14,6 +14,7 @@ let me = store.get('bookingMe');
 let adminPin = store.get('bookingAdmin', true);
 let adminCache = null;
 let day = '';
+let view = ['day', 'week', 'month'].includes(store.get('bookingView')) ? store.get('bookingView') : 'day';
 let show = 'unpaid';          // which sessions the admin is looking at
 let picked = new Set();       // sessions ticked by the admin
 
@@ -135,7 +136,7 @@ function render() {
   delete $('#adminView').dataset.ready;
   $('#playerView').hidden = false;
   const s = state.settings, today = clubNow().day;
-  if (!day || day < today || day > plusDays(today, s.daysAhead)) {
+  if (!day || day < today) {
     day = firstSlot(today) < mins(s.close) ? today : plusDays(today, 1);
   }
 
@@ -146,8 +147,7 @@ function render() {
     : 'Choose your name to see your bookings. Use the same PIN as the ladder and league.';
 
   renderMine();
-  renderDays(today);
-  renderGrid();
+  renderView();
   $('#rulesList').innerHTML = [
     `Tap a free slot, choose when you will finish and enter your PIN. Bookings start on the hour or half hour.`,
     `Each booking can be up to ${lengthText(s.maxMinutes)} long. You can make as many bookings as you like, up to ${s.daysAhead} days ahead.`,
@@ -168,6 +168,99 @@ function renderMine() {
     ${b.who === me && !started(b) ? `<button class="danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}</article>`).join('') || '<p class="muted">You have no bookings.</p>';
 }
 
+/* ---------- Day, week and month views ---------- */
+
+const canBook = d => d <= plusDays(clubNow().day, state.settings.daysAhead);
+const monday = d => plusDays(d, -((dateOf(d).getUTCDay() + 6) % 7));
+const monthStart = d => d.slice(0, 8) + '01';
+const nextMonth = d => monthStart(plusDays(monthStart(d), 31));
+const lastDay = () => plusDays(clubNow().day, 365);
+
+function setView(v) {
+  view = v;
+  store.set('bookingView', v);
+  renderView();
+}
+
+// The first day of the day, week or month that is n steps away.
+function target(n) {
+  if (view === 'day') return plusDays(day, n);
+  if (view === 'week') return plusDays(monday(day), 7 * n);
+  return n > 0 ? nextMonth(day) : monthStart(plusDays(monthStart(day), -1));
+}
+
+function canMove(n) {
+  const today = clubNow().day;
+  return n > 0 ? target(1) <= lastDay() : view === 'day' ? day > today : (view === 'week' ? monday(day) : monthStart(day)) > today;
+}
+
+function move(n) {
+  const today = clubNow().day, d = target(n);
+  day = d < today ? today : d;
+  renderView();
+}
+
+function renderView() {
+  const today = clubNow().day, mon = monday(day);
+  document.querySelectorAll('[data-view]').forEach(b => {
+    b.classList.toggle('primary', b.dataset.view === view);
+    b.setAttribute('aria-pressed', b.dataset.view === view);
+  });
+  document.querySelectorAll('[data-move]').forEach(b => {
+    b.disabled = !canMove(Number(b.dataset.move));
+    b.setAttribute('aria-label', `${b.dataset.move > 0 ? 'Next' : 'Previous'} ${view}`);
+  });
+  $('#days').hidden = view !== 'day';
+  $('#gridKey').hidden = view === 'month';
+  $('#viewHint').textContent = view === 'day' ? '' : 'Choose a day to see it in full or book.';
+  $('#dayTitle').textContent = view === 'day' ? fmtLong(day)
+    : view === 'week' ? `${fmtDay(mon)} to ${fmtDay(plusDays(mon, 6))}`
+      : dateOf(day).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  if (view === 'day') { renderDays(today); renderGrid(); }
+  if (view === 'week') renderWeek(today);
+  if (view === 'month') renderMonth(today);
+}
+
+const kindOf = b => (me && (b.who === me || keyOf(b.opponent) === me) ? 'mine' : b.who ? 'taken' : 'club');
+const dayBookings = d => state.bookings.filter(b => b.date === d).sort((a, b) => (a.start + a.table).localeCompare(b.start + b.table));
+
+// One table's day as a strip from opening to closing time, with its bookings in place.
+function lane(d, t, text) {
+  const open = mins(state.settings.open), total = mins(state.settings.close) - open;
+  const pc = m => Math.max(0, Math.min(100, (m - open) / total * 100));
+  return `<span class="lane">${on(d, t).map(b => `<i class="${kindOf(b)}" style="left:${pc(mins(b.start))}%;width:${pc(mins(b.end)) - pc(mins(b.start))}%" title="${esc(`${b.start}–${b.end} ${players(b)}`)}">${text ? esc(players(b)) : ''}</i>`).join('')}</span>`;
+}
+
+function summary(d) {
+  const n = dayBookings(d).length, free = tables().some(t => freeSlots(d, t).length);
+  return !n ? 'no bookings' : !free ? 'full' : `${n} booking${n === 1 ? '' : 's'}`;
+}
+
+function renderWeek(today) {
+  const s = state.settings, open = mins(s.open), close = mins(s.close), marks = range(open, close, 120);
+  const at = m => `left:${(m - open) / (close - open) * 100}%`;
+  const rows = range(0, 7, 1).map(n => plusDays(monday(day), n)).map(d => {
+    const past = d < today;
+    return `<button class="week-day ${d === today ? 'today' : ''}" data-day="${d}" ${past ? 'disabled' : ''} aria-label="${fmtLong(d)}, ${past ? 'past' : summary(d)}">
+      <span class="wd"><b>${fmtDay(d).split(' ')[0].replace(',', '')}</b> ${Number(d.slice(8))}</span>
+      <span class="lanes">${past ? '' : tables().map(t => `<small>${t}</small>${lane(d, t, true)}`).join('')}</span></button>`;
+  }).join('');
+  $('#grid').innerHTML = `<div class="week"><div class="week-head"><span></span><span class="hours">${marks.map(m => `<small style="${at(m)}">${hhmm(m).slice(0, 2)}</small>`).join('')}</span></div>${rows}</div>`;
+}
+
+function renderMonth(today) {
+  const first = monthStart(day), from = monday(first), weeks = Math.ceil((dateOf(nextMonth(day)) - dateOf(from)) / (7 * DAY));
+  const cells = range(0, weeks * 7, 1).map(n => plusDays(from, n)).map(d => {
+    if (d.slice(0, 7) !== first.slice(0, 7)) return '<span></span>';
+    const past = d < today, list = dayBookings(d);
+    return `<button class="month-day ${d === today ? 'today' : ''}" data-day="${d}" ${past ? 'disabled' : ''} aria-label="${fmtLong(d)}, ${past ? 'past' : summary(d)}">
+      <b>${Number(d.slice(8))}</b>${past ? '' : tables().map(t => lane(d, t)).join('')}
+      <span class="entries">${list.slice(0, 3).map(b => `<small class="${kindOf(b)}">${b.start} ${esc(b.label)}</small>`).join('')}${list.length > 3 ? `<small>+${list.length - 3} more</small>` : ''}</span></button>`;
+  });
+  $('#grid').innerHTML = `<div class="month">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<span class="mh">${x}</span>`).join('')}${cells.join('')}</div>
+    <p class="muted">Each strip is one table from ${state.settings.open} to ${state.settings.close}. Shaded parts are booked.</p>`;
+}
+
 function renderDays(today) {
   const list = range(0, state.settings.daysAhead + 1, 1).map(n => plusDays(today, n));
   $('#days').innerHTML = list.map(d => {
@@ -179,20 +272,19 @@ function renderDays(today) {
 
 function renderGrid() {
   const s = state.settings, from = firstSlot(day), close = mins(s.close), ts = tables();
-  $('#dayTitle').textContent = fmtLong(day);
   if (from >= close) { $('#grid').innerHTML = '<p class="muted">The club has closed for today. Please choose another day.</p>'; return; }
-  const line = m => 2 + (m - from) / s.slot;
+  const open = canBook(day), line = m => 2 + (m - from) / s.slot;
   const cells = [`<span class="corner"></span>`, ...ts.map(t => `<b class="th" style="grid-column:${t + 1}">Table ${t}</b>`)];
   range(from, close, s.slot).forEach(m => cells.push(`<span class="time ${m % 60 ? 'half' : ''}" style="grid-row:${line(m)}">${hhmm(m)}</span>`));
   ts.forEach(t => {
-    freeSlots(day, t).forEach(m => cells.push(`<button class="slot free" style="grid-column:${t + 1};grid-row:${line(m)}" data-table="${t}" data-start="${m}" aria-label="Book table ${t} at ${hhmm(m)}">Free</button>`));
+    freeSlots(day, t).forEach(m => cells.push(`<button class="slot free" style="grid-column:${t + 1};grid-row:${line(m)}" data-table="${t}" data-start="${m}" aria-label="Book table ${t} at ${hhmm(m)}" ${open ? '' : 'disabled'}>${open ? 'Free' : ''}</button>`));
     on(day, t).filter(b => mins(b.end) > from && mins(b.start) < close).forEach(b => {
       const a = Math.max(from, mins(b.start)), z = Math.min(close, mins(b.end));
       const mine = me && (b.who === me || keyOf(b.opponent) === me);
       cells.push(`<div class="slot ${mine ? 'mine' : b.who ? 'taken' : 'club'}" style="grid-column:${t + 1};grid-row:${line(a)}/${line(z)}"><b>${esc(b.label)}</b>${b.opponent ? `<b>v ${esc(b.opponent)}</b>` : ''}${mins(b.end) - mins(b.start) > s.slot || !b.opponent ? `<small>${b.start}–${b.end}${b.who ? ' · ' + esc(b.game) : ''}</small>` : ''}</div>`);
     });
   });
-  $('#grid').innerHTML = `<div class="day-grid" style="grid-template-columns:54px repeat(${ts.length}, minmax(0, 1fr))">${cells.join('')}</div>`;
+  $('#grid').innerHTML = `${open ? '' : `<p class="muted">Booking for this day opens on ${fmtLong(plusDays(day, -s.daysAhead))}.</p>`}<div class="day-grid" style="grid-template-columns:54px repeat(${ts.length}, minmax(0, 1fr))">${cells.join('')}</div>`;
 }
 
 // Second player, game and payment: the same questions for members and the admin.
@@ -277,7 +369,9 @@ $('#me').onchange = e => setMe(e.target.value);
 $('#playerView').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.day) { day = b.dataset.day; renderDays(clubNow().day); renderGrid(); }
+  if (b.dataset.view) setView(b.dataset.view);
+  if (b.dataset.move) move(Number(b.dataset.move));
+  if (b.dataset.day) { day = b.dataset.day; setView('day'); }
   if (b.dataset.start) bookForm(Number(b.dataset.table), Number(b.dataset.start));
   if (b.dataset.cancel) cancelForm(b.dataset.cancel);
 });

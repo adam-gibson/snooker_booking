@@ -30,11 +30,15 @@
     </section>
 
     <section>
-      <h2>Choose a day</h2>
+      <div class="view-bar">
+        <span class="tabs" role="group" aria-label="View"><button data-view="day">Day</button><button data-view="week">Week</button><button data-view="month">Month</button></span>
+        <span class="tabs"><button class="secondary" data-move="-1">‹</button><button class="secondary" data-move="1">›</button></span>
+      </div>
       <div id="days" class="days"></div>
-      <h2 id="dayTitle"></h2>
+      <h2 id="dayTitle" aria-live="polite"></h2>
+      <p id="viewHint" class="muted"></p>
       <div id="grid"><p class="muted">Loading…</p></div>
-      <p class="key">
+      <p class="key" id="gridKey">
         <span class="swatch free"></span> Free (tap to book)
         <span class="swatch taken"></span> Booked
         <span class="swatch me"></span> Your booking

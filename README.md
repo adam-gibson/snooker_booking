@@ -14,6 +14,8 @@ A free website for booking the club's two snooker tables, with payment tracking 
 - Members can cancel until the start time. After that the fee stands, unless the admin cancels the session.
 - Anyone can see who has booked each table. Payments, PINs and contact details are only visible to the admin, and a member can check what they owe with their PIN.
 
+Visitors can switch between **Day**, **Week** and **Month** views. Week and month show how busy each table is; tapping a day opens it for booking. They look ahead only: past sessions are in Admin.
+
 ## For the treasurer
 
 Open **Admin** at the bottom of the page.

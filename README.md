@@ -11,6 +11,7 @@ A free website for booking the club's two snooker tables, with payment tracking 
 - Members can book up to 5 hours at a time and up to 14 days ahead. There is no limit on how many bookings they make. The admin has no limit on length or how far ahead.
 - One player books and enters their PIN. The second player's forename and surname are required but they do not need to confirm. **Just me** needs no second player and is recorded as Practice.
 - Players choose Friendly, Ladder or League, and cash or BACS. The fee is £2 per half hour for the table, shown before booking. The person who books is the one who owes it.
+- Until the start time, members can edit the day, table, times, second player, game and payment method, as long as the new time is free. The reference stays the same. Once a session is paid, its length cannot change unless the admin marks it as not paid first. The admin can edit any member's upcoming booking.
 - Members can cancel until the start time. After that the fee stands, unless the admin cancels the session.
 - Anyone can see who has booked each table. Payments, PINs and contact details are only visible to the admin, and a member can check what they owe with their PIN.
 
@@ -44,6 +45,16 @@ Paid and cancelled sessions are deleted after two years. Unpaid ones are never d
 6. Paste that URL into `config.js`.
 7. In this repository, **Settings > Pages**: deploy from **main**, **/ (root)**. The site appears at <https://adam-gibson.github.io/snooker_booking/>.
 8. Open the site, go to **Admin > Settings** and add the club's bank details.
+
+### Clearing test bookings before going live
+
+In the **Snooker Bookings** sheet:
+
+1. **Bookings** tab: select everything from row 2 down and press **Delete**. Keep row 1.
+2. **Settings** tab: clear both cells in the `lastRef` row, so references start again at SN1001.
+3. **Log** tab (optional): clear everything from row 2 down.
+
+Members, PINs, contact details and other settings are kept. This cannot be undone from the booking site, though **File > Version history** in the sheet can restore it.
 
 To update the script later, paste the new code, then **Deploy > Manage deployments**, pencil, **Version: New version**, Deploy. The URL stays the same.
 

@@ -106,6 +106,7 @@ const nameField = () => `<label>Your name<select name="who" required><option val
 /* ---------- Bookings ---------- */
 
 const on = (d, table) => state.bookings.filter(b => b.date === d && b.table === table).sort((a, b) => a.start.localeCompare(b.start));
+const hasBegun = b => { const n = clubNow(); return b.date < n.day || (b.date === n.day && mins(b.start) <= n.mins); };
 const isOver = b => { const n = clubNow(); return b.date < n.day || (b.date === n.day && mins(b.end) <= n.mins); };
 const tables = () => range(1, state.settings.tables + 1, 1);
 const players = b => b.label + (b.opponent ? ' v ' + b.opponent : '');
@@ -117,17 +118,19 @@ function firstSlot(d) {
   return d === n.day ? Math.max(open, n.mins - n.mins % s.slot) : open;
 }
 
-function freeSlots(d, table) {
-  const s = state.settings, taken = on(d, table);
+// skip is a booking to leave out: when changing a booking, its own time counts as free.
+function freeSlots(d, table, skip) {
+  const s = state.settings, taken = on(d, table).filter(b => b.id !== skip);
   return range(firstSlot(d), mins(s.close), s.slot).filter(m => !taken.some(b => mins(b.start) <= m && m < mins(b.end)));
 }
 
 // Finish times available from a start time: up to the next booking, closing time or the longest booking.
-function finishes(d, table, start) {
-  const s = state.settings, next = on(d, table).find(b => mins(b.start) >= start);
-  const last = Math.min(mins(s.close), next ? mins(next.start) : 1440, start + s.maxMinutes);
+function finishes(d, table, start, skip, longest = state.settings.maxMinutes) {
+  const s = state.settings, next = on(d, table).find(b => b.id !== skip && mins(b.start) >= start);
+  const last = Math.min(mins(s.close), next ? mins(next.start) : 1440, start + longest);
   return range(start + s.slot, last + 1, s.slot);
 }
+const finishText = (start, m) => `${hhmm(m)} (${lengthText(m - start)}, ${money(feeFor(start, m))})`;
 
 /* ---------- Player view ---------- */
 
@@ -154,18 +157,18 @@ function render() {
     `The fee is ${money(s.feePerSlot)} per half hour for the table. Choose cash or BACS when you book.`,
     `Give the forename and surname of both players, or choose <b>Just me</b> to practise alone. The second player does not need to confirm.`,
     `Put the booking reference (such as SN1001) on your bank payment or cash envelope.`,
+    `Use <b>Edit</b> under My bookings to change the day, table, time, players, game or payment method before you start, as long as the table is free.`,
     `If you cannot make it, please cancel before your start time. After that the fee is due.`,
     `Ladder and league players use the PIN they already have. Anyone else can ask Adam for one.`
   ].map(x => `<li>${x}</li>`).join('');
 }
 
 function renderMine() {
-  const now = clubNow(), started = b => b.date === now.day && mins(b.start) <= now.mins;
   const mine = me ? state.bookings.filter(b => (b.who === me || keyOf(b.opponent) === me) && !isOver(b)).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)) : [];
   $('#mineSection').hidden = !me;
   $('#mine').innerHTML = mine.map(b => `<article class="card mine-booking"><div><b>${fmtLong(b.date)}</b><br>${b.start}–${b.end}, Table ${b.table}<br>
       <span class="muted">${esc(b.game)}${b.opponent ? `: ${esc(players(b))}` : ''}${b.who === me ? ` · ${money(b.fee)} · ${esc(b.ref)}` : ' · booked by ' + esc(b.label)}</span></div>
-    ${b.who === me && !started(b) ? `<button class="danger sm" data-cancel="${esc(b.id)}">Cancel</button>` : ''}</article>`).join('') || '<p class="muted">You have no bookings.</p>';
+    ${b.who === me && !hasBegun(b) ? `<span class="actions"><button class="secondary sm" data-edit="${esc(b.id)}">Edit</button><button class="danger sm" data-cancel="${esc(b.id)}">Cancel</button></span>` : ''}</article>`).join('') || '<p class="muted">You have no bookings.</p>';
 }
 
 /* ---------- Day, week and month views ---------- */
@@ -288,19 +291,19 @@ function renderGrid() {
 }
 
 // Second player, game and payment: the same questions for members and the admin.
-const sessionFields = () => `<fieldset><legend>Who is playing?</legend>
+const sessionFields = keep => `<fieldset><legend>Who is playing?</legend>
     <label><input type="radio" name="solo" value="" checked> Two players</label>
     <label><input type="radio" name="solo" value="1"> Just me (practice)</label></fieldset>
   <div data-two><label>Second player's forename and surname<input name="opponent" list="allNames" maxlength="60" autocomplete="off" required></label>
     <datalist id="allNames">${options(state.people.map(p => [p.name, '']))}</datalist>
     <label>Game<select name="game" required></select></label></div>
-  <fieldset><legend>How will you pay?</legend>${state.settings.methods.map(m => `<label><input type="radio" name="method" value="${m}" required> ${m}</label>`).join('')}</fieldset>`;
+  <fieldset><legend>How will you pay?</legend>${keep ? '<label><input type="radio" name="method" value="" checked> No change</label>' : ''}${state.settings.methods.map(m => `<label><input type="radio" name="method" value="${m}" required> ${m}</label>`).join('')}</fieldset>`;
 
 const feeFor = (start, end) => Math.ceil((end - start) / state.settings.slot) * state.settings.feePerSlot;
 
 // Ladder and League are only offered to players who are in them.
-function fillGames(form) {
-  const p = state.people.find(x => x.key === form.elements.who.value), games = (p && p.games) || state.settings.games, was = form.elements.game.value;
+function fillGames(form, was = form.elements.game.value, all) {
+  const p = state.people.find(x => x.key === form.elements.who.value), games = (!all && p && p.games) || state.settings.games;
   form.elements.game.innerHTML = (games.length > 1 ? '<option value="">Choose…</option>' : '') + options(games.map(g => [g, g]), was);
 }
 
@@ -320,7 +323,7 @@ function bookForm(table, start) {
   const form = modal({
     title: `Book Table ${table}`,
     body: `<p><b>${fmtLong(d)}</b>, starting at <b>${hhmm(start)}</b></p>
-      <label>Finish<select name="end">${options(ends.map(m => [hhmm(m), `${hhmm(m)} (${lengthText(m - start)}, ${money(feeFor(start, m))})`]), hhmm(ends[Math.min(1, ends.length - 1)]))}</select></label>
+      <label>Finish<select name="end">${options(ends.map(m => [hhmm(m), finishText(start, m)]), hhmm(ends[Math.min(1, ends.length - 1)]))}</select></label>
       ${nameField()}${sessionFields()}<p class="fee" aria-live="polite"></p>${pinField}`,
     ok: 'Book',
     onOk: async fd => {
@@ -359,6 +362,57 @@ function paymentsForm() {
   });
 }
 
+// Change a booking. The admin has no limit on length or how far ahead, and does not need the member's PIN.
+function editForm(b, byAdmin) {
+  if (!b) return;
+  const s = state.settings, today = clubNow().day, length = mins(b.end) - mins(b.start);
+  const days = range(0, s.daysAhead + 1, 1).map(n => plusDays(today, n));
+  if (!days.includes(b.date)) days.push(b.date);
+  const form = modal({
+    title: `Change booking ${b.ref}`,
+    body: `<input type="hidden" name="who" value="${esc(b.who)}">${byAdmin ? `<p>${esc(b.label)}</p>` : ''}
+      <label>Day${byAdmin ? `<input name="date" type="date" min="${today}" required value="${b.date}">` : `<select name="date">${options(days.map(d => [d, fmtLong(d)]), b.date)}</select>`}</label>
+      <label>Table<select name="table">${options(tables().map(t => [t, 'Table ' + t]), b.table)}</select></label>
+      <div class="pair"><label>Start<select name="start" required></select></label><label>Finish<select name="end" required></select></label></div>
+      ${sessionFields(true)}<p class="fee" aria-live="polite"></p>${byAdmin ? '' : pinField}`,
+    ok: 'Save changes', cancel: 'Back',
+    onOk: async fd => {
+      const f = Object.fromEntries(fd), body = { id: b.id, table: f.table, date: f.date, start: f.start, end: f.end, solo: !!f.solo, opponent: f.opponent, game: f.game, method: f.method };
+      const j = byAdmin ? await adminCall(Object.assign({ action: 'adminEdit' }, body)) : await post(Object.assign({ action: 'edit', who: b.who, pin: f.pin }, body));
+      if (byAdmin) await refreshAdmin();
+      return () => notice('Booking changed', `<p><b>Table ${f.table}</b>, ${fmtLong(f.date)}<br>${f.start} to ${f.end}</p>
+        <p>To pay: <b>${money(j.edited.fee)}</b> by ${esc(j.edited.method)}<br>Your reference is still <b>${esc(j.edited.ref)}</b></p>`);
+    }
+  });
+  const e = form.elements;
+  // Offer only times that are free on the chosen day and table, keeping the current choice and length where possible.
+  const fillEnds = want => {
+    const start = e.start.value ? mins(e.start.value) : null;
+    const ends = start === null ? [] : finishes(e.date.value, Number(e.table.value), start, b.id, byAdmin ? 1440 : Math.max(s.maxMinutes, length));
+    e.end.innerHTML = options(ends.map(m => [hhmm(m), finishText(start, m)]), hhmm(ends.includes(want) ? want : ends[ends.length - 1] || 0));
+    fee();
+  };
+  const fillStarts = () => {
+    const was = e.start.value || b.start, len = e.end.value ? mins(e.end.value) - mins(was) : length;
+    const free = e.date.value ? freeSlots(e.date.value, Number(e.table.value), b.id) : [];
+    e.start.innerHTML = free.length ? options(free.map(m => [hhmm(m), hhmm(m)]), was) : '<option value="">No free times</option>';
+    fillEnds(e.start.value ? mins(e.start.value) + len : 0);
+  };
+  const fee = () => {
+    const len = e.end.value ? mins(e.end.value) - mins(e.start.value) : 0;
+    form.querySelector('.fee').textContent = len ? `Fee: ${money(len === length ? b.fee : feeFor(0, len))}` : 'Please choose another day or table.';
+  };
+  let startWas = mins(b.start);
+  e.date.onchange = e.table.onchange = () => { fillStarts(); startWas = e.start.value ? mins(e.start.value) : startWas; };
+  e.start.onchange = () => { const len = mins(e.end.value) - startWas; startWas = mins(e.start.value); fillEnds(startWas + len); };
+  e.end.onchange = fee;
+  fillStarts();
+  wireSolo(form);
+  fillGames(form, b.game, byAdmin);
+  if (b.opponent) e.opponent.value = b.opponent;
+  else { e.solo.value = '1'; form.querySelector('[name=solo][value="1"]').onchange(); }
+}
+
 function cancelForm(id) {
   const b = state.bookings.find(x => x.id === id);
   if (!b) return;
@@ -381,6 +435,7 @@ $('#playerView').addEventListener('click', e => {
   if (b.dataset.move) move(Number(b.dataset.move));
   if (b.dataset.day) { day = b.dataset.day; setView('day'); }
   if (b.dataset.start) bookForm(Number(b.dataset.table), Number(b.dataset.start));
+  if (b.dataset.edit) editForm(state.bookings.find(x => x.id === b.dataset.edit));
   if (b.dataset.cancel) cancelForm(b.dataset.cancel);
 });
 
@@ -542,7 +597,8 @@ function renderPayments() {
       <td><b>${esc(b.ref)}</b></td><td class="nowrap">${fmtDay(b.date)}</td><td class="nowrap">${b.start}–${b.end}<br><span class="muted">Table ${b.table}</span></td><td>${esc(players(b))}</td><td>${esc(b.game)}</td>
       <td class="num">${money(b.fee)}</td><td>${b.fee ? `<select data-method="${esc(b.id)}" aria-label="Payment method for ${esc(b.ref)}">${options(state.settings.methods.map(m => [m, m]), b.method)}</select>` : ''}</td>
       <td><span class="state ${b.state}">${STATES[b.state]}</span></td>
-      <td>${b.state === 'cancelled' || b.state === 'refund' ? '' : `<button class="sm danger" data-a="cancel" data-id="${esc(b.id)}">Cancel</button>`}</td></tr>`).join('') || `<tr><td colspan="10" class="muted">No sessions to show for these dates.</td></tr>`}
+      <td>${b.state === 'cancelled' || b.state === 'refund' ? '' : `<div class="actions">${b.who && ['due', 'paid'].includes(b.state) && !hasBegun(b) ? `<button class="sm secondary" data-a="edit" data-id="${esc(b.id)}">Edit</button>` : ''}
+        <button class="sm danger" data-a="cancel" data-id="${esc(b.id)}">Cancel</button></div>`}</td></tr>`).join('') || `<tr><td colspan="10" class="muted">No sessions to show for these dates.</td></tr>`}
     </table></div>
     <div class="actions">${show === 'refund' ? '' : '<button class="primary" data-paid="1">Mark ticked as paid</button>'}<button class="secondary" data-paid="">Mark ticked as ${show === 'refund' ? 'refunded' : 'not paid'}</button><span id="pickTotal" class="muted" aria-live="polite"></span></div>`;
   pickTotal();
@@ -650,6 +706,7 @@ $('#adminView').addEventListener('click', e => {
     title, body: `<p>${text}</p>`, ok: title, cancel: 'Back',
     onOk: async () => { const j = await adminCall(Object.assign({ id }, body)); await refreshAdmin(); return () => { if (after) after(j); }; }
   });
+  if (a === 'edit') editForm(adminCache.payments.sessions.find(k => k.id === id), true);
   if (a === 'cancel') {
     const x = adminCache.payments.sessions.find(k => k.id === id);
     ask('Cancel booking', `${describe(x)}: ${esc(players(x))}. Nothing will be owed for it.${x.state === 'paid' ? ' It has been paid, so it will be listed as a refund due.' : ''}`, Object.assign({ action: 'adminCancel' }, dates));

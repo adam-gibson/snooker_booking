@@ -122,6 +122,17 @@ const ACTIONS = {
     return { booked: { ref: b.ref, fee: Number(b.fee), method: b.method, bankDetails: b.method === 'BACS' ? s.bankDetails : '' } };
   },
 
+  // Any detail can be changed until the session starts. The reference stays the same.
+  edit(db, r) {
+    const me = auth(db, r.who, r.pin), b = findBooking(db, r.id), s = db.settings;
+    if (b.who !== me.key) fail('Only the person who made this booking can change it.');
+    const was = { date: b.date, length: mins(b.end) - mins(b.start) }, next = changed(db, b, r, me.games);
+    // Longer or later bookings made by the admin can keep their length and date.
+    if (mins(next.end) - mins(next.start) > Math.max(Number(s.maxMinutes), was.length)) fail(`Bookings can be up to ${lengthText(Number(s.maxMinutes))} long.`);
+    if (next.date !== was.date && next.date > plusDays(londonNow().day, Number(s.daysAhead))) fail(`You can book up to ${s.daysAhead} days ahead.`);
+    return applyChange(b, next, me.name);
+  },
+
   // Once a session has started it can no longer be cancelled by the member, so the fee still stands.
   cancel(db, r) {
     const me = auth(db, r.who, r.pin), b = findBooking(db, r.id);
@@ -209,6 +220,15 @@ const ACTIONS = {
     checkFree(db, list);
     addBookings(db, list);
     log(`Admin booked ${label}: ${describe(list[0])}${list.length > 1 ? ` (${list.length} bookings in total)` : ''}`);
+  },
+
+  adminEdit(db, r) {
+    admin(db, r);
+    const b = findBooking(db, r.id);
+    if (!b.who) fail('To change club use, cancel it and reserve the tables again.');
+    const out = applyChange(b, changed(db, b, r, GAMES), 'Admin');
+    notify(db, people(db).find(p => p.key === b.who), 'Table booking changed', `The club has changed your booking ${b.ref}. It is now ${describe(b)}.`);
+    return out;
   },
 
   // The admin can also cancel a past session, for example if the club was closed. Nothing is then owed for it.
@@ -318,9 +338,30 @@ function session(db, r, booker, games) {
   return { opponent: known ? known.name : typed, game: oneOf(r.game, games, `Please choose ${games.join(' or ')}.`), method };
 }
 
-function checkFree(db, wanted) {
+// Checks the new details for an existing booking, without saving them.
+function changed(db, b, r, games) {
+  if (hasStarted(b, londonNow())) fail('This session has already started, so it cannot be changed.');
+  const t = slot(db, r), next = Object.assign({ table: t.table, date: t.date, start: t.start, end: t.end, fee: t.fee },
+    session(db, Object.assign({}, r, { method: r.method || b.method }), b.label, games));
+  if (mins(next.end) - mins(next.start) === mins(b.end) - mins(b.start)) next.fee = b.fee;
+  if (b.paid === 'TRUE' && Number(next.fee) !== Number(b.fee)) {
+    fail(`This session has already been paid for (${money(b.fee)}), so its length cannot be changed. Please contact the club.`);
+  }
+  checkFree(db, [next], b.id);
+  return next;
+}
+
+function applyChange(b, next, by) {
+  const before = describe(b);
+  Object.assign(b, next);
+  saveBooking(b);
+  log(`${by} changed ${b.ref} (${b.label}) from ${before} to ${describe(b)}, ${b.game}${b.opponent ? ' v ' + b.opponent : ''}, ${money(b.fee)} by ${b.method}`);
+  return { edited: { ref: b.ref, fee: Number(b.fee), method: b.method } };
+}
+
+function checkFree(db, wanted, ignoreId) {
   wanted.forEach(b => {
-    const clash = db.bookings.find(x => x.status === 'booked' && x.table === b.table && overlaps(x, b));
+    const clash = db.bookings.find(x => x.status === 'booked' && x.id !== ignoreId && x.table === b.table && overlaps(x, b));
     if (clash) fail(`Sorry, ${describe(clash)} is already booked (${clash.label}).`);
   });
 }

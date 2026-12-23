@@ -16,6 +16,12 @@ A free website for booking the club's two snooker tables, with payment tracking 
 
 Visitors can switch between **Day**, **Week** and **Month** views. Week and month show how busy each table is; tapping a day opens it for booking. They look ahead only: past sessions are in Admin.
 
+## Adding members
+
+People in the ladder or league sheets can book straight away with their own PIN. For everyone else, open **Admin > Members > Add members** and type or paste one person per line: name, mobile, email (the last two are optional). Each gets a PIN, and **Send PIN** opens a ready-written WhatsApp message.
+
+They can book Friendly and Practice sessions. Ladder and League are only offered to people listed as active in those sheets. If a member joins the ladder or league later, add them there under the same name: the option appears within 10 minutes, and they use their ladder or league PIN from then on.
+
 ## For the treasurer
 
 Open **Admin** at the bottom of the page.

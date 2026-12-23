@@ -293,10 +293,16 @@ const sessionFields = () => `<fieldset><legend>Who is playing?</legend>
     <label><input type="radio" name="solo" value="1"> Just me (practice)</label></fieldset>
   <div data-two><label>Second player's forename and surname<input name="opponent" list="allNames" maxlength="60" autocomplete="off" required></label>
     <datalist id="allNames">${options(state.people.map(p => [p.name, '']))}</datalist>
-    <label>Game<select name="game" required><option value="">Choose…</option>${options(state.settings.games.map(g => [g, g]))}</select></label></div>
+    <label>Game<select name="game" required></select></label></div>
   <fieldset><legend>How will you pay?</legend>${state.settings.methods.map(m => `<label><input type="radio" name="method" value="${m}" required> ${m}</label>`).join('')}</fieldset>`;
 
 const feeFor = (start, end) => Math.ceil((end - start) / state.settings.slot) * state.settings.feePerSlot;
+
+// Ladder and League are only offered to players who are in them.
+function fillGames(form) {
+  const p = state.people.find(x => x.key === form.elements.who.value), games = (p && p.games) || state.settings.games, was = form.elements.game.value;
+  form.elements.game.innerHTML = (games.length > 1 ? '<option value="">Choose…</option>' : '') + options(games.map(g => [g, g]), was);
+}
 
 function wireSolo(form) {
   form.querySelectorAll('[name=solo]').forEach(x => {
@@ -332,6 +338,8 @@ function bookForm(table, start) {
     }
   });
   wireSolo(form);
+  form.elements.who.onchange = () => fillGames(form);
+  fillGames(form);
   const fee = () => { form.querySelector('.fee').textContent = `Fee: ${money(feeFor(start, mins(form.elements.end.value)))}`; };
   form.elements.end.onchange = fee;
   fee();
@@ -451,17 +459,18 @@ async function renderAdmin(reload) {
         <button class="primary">Book</button></div></form><p class="err" id="reserveErr" role="alert"></p></div>
 
     <div class="panel"><h3>Members</h3>
-      <p class="muted">Ladder players (${a.sources.ladder} found) and league players (${a.sources.league} found) can already book with their own PIN. Add anyone else here.</p>
+      <p class="muted">Ladder players (${a.sources.ladder} found) and league players (${a.sources.league} found) can already book with their own PIN. Add everyone else here. They can book Friendly and Practice sessions; Ladder and League are only offered to players in them.</p>
       <div class="table-wrap scroll"><table><tr><th>Name</th><th>PIN</th><th>Mobile</th><th>Email</th><th></th></tr>
       ${state.people.map(p => {
         const m = a.members.find(x => keyOf(x.name) === p.key), c = a.contacts[p.key] || {};
         return `<tr><td>${esc(p.name)}</td><td>${m ? `<code>${esc(m.pin)}</code>` : '<span class="muted">own PIN</span>'}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td>
           <td><div class="actions"><button class="sm secondary" data-a="contact" data-key="${esc(p.key)}">Contact details</button>${m ? `
+          ${c.phone ? `<a class="btn whatsapp sm" target="_blank" rel="noopener" href="https://wa.me/${esc(c.phone)}?text=${encodeURIComponent(welcome(m))}">Send PIN</a>` : ''}
           <button class="sm secondary" data-a="pin" data-id="${m.id}">New PIN</button>
           <button class="sm danger" data-a="remove" data-id="${m.id}">Remove</button>` : ''}</div></td></tr>`;
       }).join('')}
       </table></div>
-      <p><button class="secondary" id="addMember">Add a member</button></p></div>
+      <p><button class="secondary" id="addMember">Add members</button></p></div>
 
     <div class="panel"><h3>Settings</h3><form id="settings"><div class="form-grid">
       ${field('Number of tables', 'tables', 'type="number" min="1" max="12" required')}
@@ -495,13 +504,16 @@ async function renderAdmin(reload) {
     if (!club) reserve.elements.tables.value = '1';
   };
   $('#addMember').onclick = () => modal({
-    title: 'Add a member',
-    body: '<label>Forename and surname<input name="name" required maxlength="60"></label><label>Mobile (optional)<input name="phone" inputmode="tel"></label>',
+    title: 'Add members',
+    body: `<p>One person per line: forename and surname, then their mobile and email if you have them. You can paste rows from a spreadsheet.</p>
+      <label>Members<textarea name="text" rows="8" required placeholder="Pat Smith, 07700 900123\nLee Jones, 07700 900456, lee@example.com"></textarea></label>`,
     ok: 'Add',
     onOk: async fd => {
-      const j = await adminCall({ action: 'adminAddMember', name: fd.get('name'), phone: fd.get('phone') });
+      const j = await adminCall({ action: 'adminAddMembers', text: fd.get('text') });
       await refreshAdmin();
-      return () => notice('Member added', `<p>Their PIN is:</p><p class="big-pin">${esc(j.pin)}</p>`);
+      return () => notice(`${j.added.length} added`, `${j.added.length ? `<table><tr><th>Name</th><th>PIN</th></tr>${j.added.map(m => `<tr><td>${esc(m.name)}</td><td><code>${esc(m.pin)}</code></td></tr>`).join('')}</table>
+        <p class="muted">PINs stay in the Members list, where you can send each person theirs.</p>` : ''}
+        ${j.problems.length ? `<p class="err">Not added:</p><ul>${j.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`);
     }
   });
   submitTo('#reserve', '#reserveErr', f => adminCall({
@@ -549,6 +561,8 @@ function renderPayments() {
         <button class="sm secondary" data-a="allPaid" data-key="${esc(key)}">Mark all as paid</button></div></div>`;
     }).join('') : '<p class="muted">Nobody owes anything.</p>';
 }
+
+const welcome = m => `Hi ${m.name.split(' ')[0]}, you can now book the snooker tables online at ${location.href.split('#')[0]}\n\nChoose your name and use your PIN: ${m.pin}\n\nPlease keep your PIN private. Patteson Social Club Snooker`;
 
 function reminder(list) {
   const bank = adminCache.settings.bankDetails;

@@ -113,7 +113,7 @@ function withLock(fn) {
 const ACTIONS = {
   book(db, r) {
     const me = auth(db, r.who, r.pin), s = db.settings, now = londonNow();
-    const b = Object.assign(slot(db, r), session(db, r, me.name), { who: me.key, label: me.name });
+    const b = Object.assign(slot(db, r), session(db, r, me.name, me.games), { who: me.key, label: me.name });
     if (mins(b.end) - mins(b.start) > Number(s.maxMinutes)) fail(`Bookings can be up to ${lengthText(Number(s.maxMinutes))} long.`);
     if (b.date > plusDays(now.day, Number(s.daysAhead))) fail(`You can book up to ${s.daysAhead} days ahead.`);
     checkFree(db, [b]);
@@ -181,8 +181,7 @@ const ACTIONS = {
 
   adminContact(db, r) {
     admin(db, r);
-    const key = keyOf(r.key), email = String(r.email || '').trim();
-    if (email && !/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(email)) fail('Please check the email address.');
+    const key = keyOf(r.key), email = cleanEmail(r.email);
     const list = db.contacts.filter(c => c.key !== key);
     list.push({ key, phone: cleanPhone(r.phone), email });
     writeTable('Contacts', list);
@@ -195,7 +194,7 @@ const ACTIONS = {
     const person = people(db).find(p => p.key === keyOf(r.label)), club = r.game === CLUB;
     if (!club && !person) fail('Please choose a member from the list, or add them under Members first.');
     const label = club ? cleanName(r.label) : person.name;
-    const details = club ? { opponent: '', game: CLUB, method: '' } : session(db, r, label);
+    const details = club ? { opponent: '', game: CLUB, method: '' } : session(db, r, label, GAMES);
     const times = whole(r.times || 1, 1, 60, 'Number of times'), step = r.repeat === 'daily' ? 1 : 7;
     const tables = (r.tables || []).map(Number);
     if (!tables.length) fail('Please choose at least one table.');
@@ -221,15 +220,31 @@ const ACTIONS = {
     return { payments: payments(db, r) };
   },
 
-  adminAddMember(db, r) {
+  // One person per line: name, then mobile and email in any order, separated by commas or tabs (as copied from a spreadsheet).
+  // Lines with a problem are reported back; the rest are added.
+  adminAddMembers(db, r) {
     admin(db, r);
-    const name = fullName(r.name, 'the member');
-    if (people(db).some(p => p.key === keyOf(name))) fail(name + ' can already book.');
-    const m = { id: uid(), name, active: true, pin: randomPin(4), phone: cleanPhone(r.phone), ntfy: newTopic() };
-    db.members.push(m);
-    saveMembers(db);
-    log(`Admin added ${name}`);
-    return { pin: m.pin };
+    const added = [], problems = [], taken = {};
+    people(db).forEach(p => { taken[p.key] = true; });
+    String(r.text || '').split(/\r?\n/).filter(l => l.trim()).slice(0, 300).forEach(line => {
+      try {
+        const parts = line.split(/[,\t;]/).map(x => x.trim()), name = fullName(parts[0], 'the member'), rest = parts.slice(1).filter(Boolean);
+        const email = cleanEmail(rest.find(x => x.includes('@'))), phone = cleanPhone(rest.find(x => !x.includes('@')));
+        if (taken[keyOf(name)]) fail('can already book.');
+        taken[keyOf(name)] = true;
+        const m = { id: uid(), name, active: true, pin: randomPin(4), phone, ntfy: newTopic() };
+        db.members.push(m);
+        if (email) db.contacts = db.contacts.filter(c => c.key !== keyOf(name)).concat({ key: keyOf(name), phone, email });
+        added.push({ name, pin: m.pin });
+      } catch (e) { problems.push(`${line.trim()}: ${e.message}`); }
+    });
+    if (!added.length && !problems.length) fail('Please enter at least one name.');
+    if (added.length) {
+      saveMembers(db);
+      writeTable('Contacts', db.contacts);
+      log(`Admin added ${added.map(m => m.name).join(', ')}`);
+    }
+    return { added, problems };
   },
 
   adminResetPin(db, r) {
@@ -294,13 +309,13 @@ function slot(db, r) {
 }
 
 // Who is playing, what for, and how they will pay.
-function session(db, r, booker) {
+function session(db, r, booker, games) {
   const method = oneOf(r.method, METHODS, 'Please choose cash or BACS.');
   if (r.solo) return { opponent: '', game: PRACTICE, method };
   const typed = fullName(r.opponent, 'the second player');
   if (keyOf(typed) === keyOf(booker)) fail('The second player must be someone else. Choose "Just me" if you are practising alone.');
   const known = people(db).find(p => p.key === keyOf(typed));
-  return { opponent: known ? known.name : typed, game: oneOf(r.game, GAMES, 'Please choose Friendly, Ladder or League.'), method };
+  return { opponent: known ? known.name : typed, game: oneOf(r.game, games, `Please choose ${games.join(' or ')}.`), method };
 }
 
 function checkFree(db, wanted) {
@@ -391,10 +406,13 @@ function contacts(db) {
 // People are matched by name, as on the league site, and use the first PIN found.
 function people(db) {
   if (db.people) return db.people;
-  const seen = {};
-  db.people = [].concat(readPlayers(db.settings.ladderSheetId), readPlayers(db.settings.leagueSheetId), db.members.filter(m => m.active))
+  const ladder = readPlayers(db.settings.ladderSheetId), league = readPlayers(db.settings.leagueSheetId), seen = {};
+  const isIn = (list, key) => list.some(p => keyOf(p.name) === key);
+  db.people = [].concat(ladder, league, db.members.filter(m => m.active))
     .map(p => ({ key: keyOf(p.name), name: p.name, pin: String(p.pin), ntfy: p.ntfy, phone: cleanPhone(p.phone) }))
     .filter(p => !seen[p.key] && (seen[p.key] = true))
+    // Ladder and League games can only be chosen by people who are in them.
+    .map(p => Object.assign(p, { games: GAMES.filter(g => g === 'Friendly' || isIn(g === 'Ladder' ? ladder : league, p.key)) }))
     .sort(byName);
   return db.people;
 }
@@ -409,15 +427,15 @@ function readPlayers(sheetId) {
   } catch (e) { return []; }
 }
 
-// Names only, kept for 10 minutes so the page opens quickly. PINs are always read fresh.
+// Names and games only, kept for 10 minutes so the page opens quickly. PINs are always read fresh.
 function names(db) {
-  const cache = CacheService.getScriptCache(), hit = cache.get('names');
+  const cache = CacheService.getScriptCache(), hit = cache.get('people');
   if (hit) return JSON.parse(hit);
-  const list = people(db).map(p => ({ key: p.key, name: p.name }));
-  cache.put('names', JSON.stringify(list), 600);
+  const list = people(db).map(p => ({ key: p.key, name: p.name, games: p.games }));
+  cache.put('people', JSON.stringify(list), 600);
   return list;
 }
-function forgetNames() { CacheService.getScriptCache().remove('names'); }
+function forgetNames() { CacheService.getScriptCache().remove('people'); }
 
 function findMember(db, id) {
   const m = db.members.find(x => x.id === id && x.active);
@@ -508,6 +526,12 @@ function fullName(name, whose) {
   const n = cleanName(name), words = n.split(' '), real = w => (w.match(/\p{L}/gu) || []).length > 1;
   if (words.length < 2 || !real(words[0]) || !real(words[words.length - 1])) fail(`Please enter ${whose}'s forename and surname.`);
   return n;
+}
+
+function cleanEmail(email) {
+  const e = String(email || '').trim();
+  if (e && !/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(e)) fail('Please check the email address.');
+  return e;
 }
 
 function cleanPhone(phone) {

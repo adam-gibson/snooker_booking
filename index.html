@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Book a Snooker Table</title>
+  <meta name="description" content="Book a snooker table at Patteson Social Club">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%231f5fbf'/></svg>">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header>
+    <h1>Patteson Social Club Snooker Tables</h1>
+    <p id="hours"></p>
+    <nav><a href="https://adam-gibson.github.io/snooker-league/">Home</a> · <a href="https://adam-gibson.github.io/snooker-league/league.html">League</a> · <a href="https://adam-gibson.github.io/snooker-ladder/">Ladder</a></nav>
+  </header>
+
+  <main id="playerView">
+    <section class="me-bar">
+      <label>I am
+        <select id="me"><option value="">Choose your name…</option></select>
+      </label>
+      <p id="meHint" class="muted"></p>
+    </section>
+
+    <section id="mineSection" hidden>
+      <h2>My bookings</h2>
+      <div id="mine"></div>
+      <button id="myPayments" class="secondary sm">Check what I owe</button>
+    </section>
+
+    <section>
+      <h2>Choose a day</h2>
+      <div id="days" class="days"></div>
+      <h2 id="dayTitle"></h2>
+      <div id="grid"><p class="muted">Loading…</p></div>
+      <p class="key">
+        <span class="swatch free"></span> Free (tap to book)
+        <span class="swatch taken"></span> Booked
+        <span class="swatch me"></span> Your booking
+        <span class="swatch club"></span> Club use
+      </p>
+    </section>
+
+    <details class="rules">
+      <summary>How booking works</summary>
+      <ul id="rulesList"></ul>
+      <h3>Contact</h3>
+      <p>Contact <a href="mailto:gibsona@gmail.com">Adam</a> by email.</p>
+    </details>
+
+    <footer><span></span><a href="#admin">Admin</a></footer>
+  </main>
+
+  <main id="adminView" class="wide" hidden></main>
+
+  <dialog id="modal"></dialog>
+
+  <script src="config.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>

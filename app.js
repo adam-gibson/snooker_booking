@@ -22,6 +22,7 @@ const dateOf = d => new Date(d + 'T12:00:00Z');
 const plusDays = (d, n) => new Date(dateOf(d).getTime() + n * DAY).toISOString().slice(0, 10);
 const fmtDay = d => dateOf(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const fmtLong = d => dateOf(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+const fmtDate = d => dateOf(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 const fmtTime = t => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
 const mins = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
 const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
@@ -39,9 +40,10 @@ function clubNow() {
 
 /* ---------- Server ---------- */
 
-async function load() {
+async function load(quiet) {
   if (!API) throw new Error('Table booking is not connected yet. Add the web app URL to config.js.');
-  const j = await (await fetch(API)).json();
+  const get = async () => (await fetch(API)).json();
+  const j = await (quiet ? get() : busy(state ? 'Updating…' : 'Loading…', get));
   if (!j.ok) throw new Error(j.error);
   setState(j.state);
 }
@@ -49,12 +51,13 @@ async function load() {
 async function post(body) {
   let j;
   try {
-    j = await (await fetch(API, { method: 'POST', body: JSON.stringify(body) })).json();
+    const look = ['adminLogin', 'adminData', 'adminPayments', 'myPayments'].includes(body.action);
+    j = await busy(look ? 'Loading…' : 'Saving…', async () => (await fetch(API, { method: 'POST', body: JSON.stringify(body) })).json(), r => !look && r.ok && 'Saved');
   } catch {
     throw new Error('Could not reach the booking system. Check your connection, then check whether your change was saved before trying again.');
   }
   if (!j.ok) {
-    load().catch(() => {}); // show what has changed, for example a slot someone else has just taken
+    load(true).catch(() => {}); // show what has changed, for example a slot someone else has just taken
     throw new Error(j.error);
   }
   setState(j.state);
@@ -63,8 +66,18 @@ async function post(body) {
 
 const adminCall = body => post(Object.assign({ adminPin }, body));
 
-function setState(s) {
+// The last page seen is kept in the browser and shown straight away while the latest is fetched.
+function showRemembered() {
+  if (location.hash.startsWith('#admin')) return;
+  try {
+    const s = JSON.parse(store.get('bookingState'));
+    if (s) setState(s, true);
+  } catch { state = null; }
+}
+
+function setState(s, remembered) {
   state = s;
+  if (!remembered) store.set('bookingState', JSON.stringify(s));
   // Leave the admin page alone while it is open, so half-typed forms are not lost.
   if (location.hash.startsWith('#admin')) { if (!$('#adminView').dataset.ready) renderAdmin(); } else render();
 }
@@ -444,6 +457,8 @@ $('#playerView').addEventListener('click', e => {
 const STATES = { unpaid: 'Unpaid', due: 'Not played yet', paid: 'Paid', refund: 'Cancelled, refund due', cancelled: 'Cancelled', free: 'No charge' };
 const FILTERS = [['unpaid', 'Unpaid'], ['paid', 'Paid'], ['due', 'Not played yet'], ['refund', 'Refund due'], ['all', 'All sessions']];
 let dates = null; // the date range the admin has chosen
+const ALL_GAMES = ['Friendly', 'Ladder', 'League', 'Practice'];
+let income = { games: ALL_GAMES, sessions: null }; // the income report on screen
 
 async function renderAdmin(reload) {
   $('#playerView').hidden = true;
@@ -498,6 +513,15 @@ async function renderAdmin(reload) {
 
     <div class="panel"><h3>Who owes what</h3><div id="owed"></div></div>
 
+    <div class="panel"><h3>Income</h3>
+      <form id="income"><div class="form-grid">
+        <label>Period<select name="period">${options([['this', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['own', 'Choose dates']], income.period)}</select></label>
+        <label>From<input name="from" type="date" required></label>
+        <label>To<input name="to" type="date" required></label>
+        <button class="primary">Show income</button></div>
+        <fieldset class="games"><legend>Include</legend>${ALL_GAMES.map(g => `<label><input type="checkbox" name="game" value="${g}" ${income.games.includes(g) ? 'checked' : ''}> ${g}</label>`).join('')}</fieldset></form>
+      <p class="err" id="incomeErr" role="alert"></p><div id="incomeTable"></div></div>
+
     <div class="panel"><h3>Book or reserve tables</h3>
       <p class="muted">Choose <b>Club use</b> for league nights or maintenance (no fee). Choose a game to book for a member. There is no limit on length or how far ahead.</p>
       <form id="reserve"><div class="form-grid">
@@ -544,6 +568,7 @@ async function renderAdmin(reload) {
     <div class="panel"><h3>Activity log</h3><div class="log">${a.log.map(l => `<div><b>${fmtTime(l.time)}</b> ${esc(l.event)}</div>`).join('')}</div></div>`;
 
   renderPayments();
+  wireIncome(today);
   $('#logout').onclick = () => { adminPin = ''; adminCache = null; picked.clear(); store.set('bookingAdmin', '', true); location.hash = ''; };
   $('#csv').onclick = downloadCsv;
   $('#dates').onsubmit = e => {
@@ -635,26 +660,88 @@ function pickTotal() {
 // Any change to payments: send it, then redraw only the payment panels.
 async function payAction(body, range) {
   const err = $('#payErr');
-  err.textContent = 'Saving…';
+  err.textContent = '';
   try {
     const j = await adminCall(Object.assign({}, range || dates, body));
     if (range) dates = range;
     adminCache.payments = j.payments;
     picked.clear();
-    err.textContent = '';
+    income.sessions = null;
   } catch (x) { err.textContent = x.message; }
   renderPayments();
 }
 
-function downloadCsv() {
+/* Income: sessions are counted on the day they are played, using the same data as the payments list. */
+
+function periodDates(period, today) {
+  const first = today.slice(0, 8) + '01', end = d => plusDays(nextMonth(d), -1), last = monthStart(plusDays(first, -1));
+  if (period === 'last') return { from: last, to: end(last) };
+  if (period === 'year') return { from: today.slice(0, 4) + '-01-01', to: today.slice(0, 4) + '-12-31' };
+  return { from: first, to: end(first) };
+}
+
+function wireIncome(today) {
+  const f = $('#income'), e = f.elements;
+  const setDates = d => { e.from.value = d.from; e.to.value = d.to; };
+  setDates(income.from ? income : periodDates('this', today));
+  e.period.onchange = () => { if (e.period.value !== 'own') setDates(periodDates(e.period.value, today)); };
+  e.from.oninput = e.to.oninput = () => { e.period.value = 'own'; };
+  f.querySelectorAll('[name=game]').forEach(c => {
+    c.onchange = () => { income.games = [...f.querySelectorAll('[name=game]:checked')].map(x => x.value); renderIncome(); };
+  });
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    $('#incomeErr').textContent = '';
+    Object.assign(income, { period: e.period.value, from: e.from.value, to: e.to.value });
+    try { income.sessions = (await adminCall({ action: 'adminPayments', from: income.from, to: income.to })).payments.sessions; }
+    catch (x) { income.sessions = null; $('#incomeErr').textContent = x.message; }
+    renderIncome();
+  };
+  renderIncome();
+}
+
+function incomeRows() {
+  const row = (name, list) => {
+    const part = (state, method) => sum(list.filter(b => state.includes(b.state) && (!method || b.method === method)));
+    return {
+      name, sessions: list.length, hours: list.reduce((t, b) => t + mins(b.end) - mins(b.start), 0) / 60,
+      cash: part(['paid'], 'Cash'), bacs: part(['paid'], 'BACS'), received: part(['paid']), unpaid: part(['unpaid']), due: part(['due'])
+    };
+  };
+  const list = income.sessions.filter(b => ['paid', 'unpaid', 'due'].includes(b.state) && income.games.includes(b.game));
+  const rows = ALL_GAMES.filter(g => income.games.includes(g)).map(g => row(g, list.filter(b => b.game === g)));
+  return rows.length > 1 ? rows.concat(row('Total', list)) : rows;
+}
+
+function renderIncome() {
+  const box = $('#incomeTable');
+  if (!income.sessions) { box.innerHTML = '<p class="muted">Choose a period, then <b>Show income</b>.</p>'; return; }
+  if (!income.games.length) { box.innerHTML = '<p class="muted">Tick at least one type of game.</p>'; return; }
+  const refunds = sum(income.sessions.filter(b => b.state === 'refund' && income.games.includes(b.game)));
+  box.innerHTML = `<p><b>${fmtDate(income.from)} to ${fmtDate(income.to)}</b></p>
+    <div class="table-wrap"><table class="income"><tr><th>Game</th><th class="num">Sessions</th><th class="num">Hours</th><th class="num">Cash</th><th class="num">BACS</th><th class="num">Received</th><th class="num">Unpaid</th><th class="num">Not played yet</th></tr>
+    ${incomeRows().map(r => `<tr class="${r.name === 'Total' ? 'total' : ''}"><td>${r.name}</td><td class="num">${r.sessions}</td><td class="num">${r.hours}</td>
+      ${['cash', 'bacs', 'received', 'unpaid', 'due'].map(k => `<td class="num ${k}">${money(r[k])}</td>`).join('')}</tr>`).join('')}</table></div>
+    <p class="muted">Counted by the day of the session. Cancelled sessions and club use are left out.${refunds ? ` ${money(refunds)} is still to be refunded and is not included.` : ''}</p>
+    <button class="secondary" id="incomeCsv">Download for Excel</button>`;
+  $('#incomeCsv').onclick = () => saveFile(`snooker-income-${income.from}-to-${income.to}.csv`, toCsv([
+    ['Game', 'Sessions', 'Hours', 'Cash', 'BACS', 'Received', 'Unpaid', 'Not played yet'],
+    ...incomeRows().map(r => [r.name, r.sessions, r.hours, ...['cash', 'bacs', 'received', 'unpaid', 'due'].map(k => r[k].toFixed(2))])
+  ]));
+}
+
+function toCsv(rows) {
   // A leading ' stops Excel treating a typed name as a formula.
   const cell = v => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+  return '\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n');
+}
+
+function downloadCsv() {
   const head = ['Reference', 'Date', 'Start', 'Finish', 'Table', 'Booked by', 'Second player', 'Game', 'Fee', 'Method', 'Status', 'Marked paid on'];
   const uk = d => d.split('-').reverse().join('/');
   const rows = shown().map(b => [b.ref, uk(b.date), b.start, b.end, b.table, b.label, b.opponent, b.game, b.fee.toFixed(2), b.method, STATES[b.state], b.paidAt ? uk(b.paidAt.slice(0, 10)) : '']);
-  const csv = '\ufeff' + [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
   const p = adminCache.payments;
-  saveFile(`snooker-sessions-${show}-${p.from}-to-${p.to}.csv`, csv);
+  saveFile(`snooker-sessions-${show}-${p.from}-to-${p.to}.csv`, toCsv([head, ...rows]));
 }
 
 function saveFile(name, text) {
@@ -666,7 +753,7 @@ function saveFile(name, text) {
 }
 
 // The old data stays on screen, and usable, until the new data arrives.
-function refreshAdmin() { return renderAdmin(true); }
+function refreshAdmin() { income.sessions = null; return renderAdmin(true); }
 
 function submitTo(form, err, send) {
   $(form).onsubmit = async e => {
@@ -737,6 +824,7 @@ $('#adminView').addEventListener('click', e => {
 /* ---------- Start ---------- */
 
 window.addEventListener('hashchange', () => { if (state) setState(state); });
+showRemembered();
 load().catch(x => { $('#grid').innerHTML = `<p class="err">${esc(x.message)}</p>`; });
 // Keep the page up to date, but not while someone is filling in a form.
-setInterval(() => { if (!document.hidden && !$('#modal').open && !location.hash.startsWith('#admin')) load().catch(() => {}); }, 60 * 1000);
+setInterval(() => { if (!document.hidden && !$('#modal').open && !location.hash.startsWith('#admin')) load(true).catch(() => {}); }, 60 * 1000);

@@ -30,6 +30,7 @@ Open **Admin** at the bottom of the page.
 - Every booking has a reference such as **SN1001**, which players put on the bank payment or envelope.
 - **Sessions and payments:** choose two dates, filter by status, tick sessions and mark them as paid. **Download for Excel** saves the sessions shown.
 - **Who owes what:** everything unpaid, by member, whatever the date. **WhatsApp** and **Email** open a ready-written reminder for you to check and send. Mobile numbers come from the ladder and league sheets; add email addresses under **Contact details**.
+- **Income:** choose a period or your own dates, tick any mix of Friendly, Ladder, League and Practice, and see sessions, hours, cash, BACS and what is still unpaid. It can be downloaded too.
 - If a paid session is cancelled it is listed under **Refund due**. Tick it and choose **Mark ticked as refunded** when done.
 - **Book or reserve tables:** club use (no fee) or a booking for a member, one or all tables, repeated daily or weekly.
 
